@@ -31,12 +31,16 @@ const (
 	// This avoids false positives during initial scheduling/startup.
 	minPodAge = 30 * time.Second
 
+	// maxLogLines is how many of the last log lines are fetched per
+	// container instance (current and previous).
+	maxLogLines int64 = 200
+
 	// maxLogBytes limits the amount of logs fetched per container.
 	// This prevents excessive memory usage and large payloads.
-	maxLogBytes = 2 * 1024 * 1024
+	maxLogBytes = 256 * 1024
 )
 
-// DetectContainerIssues inspects container statuses and extracts failure signals.
+// DetectContainersMetadata inspects container statuses and extracts failure signals.
 //
 // It detects:
 //   - terminated containers with non-zero exit codes

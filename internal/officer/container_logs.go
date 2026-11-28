@@ -27,6 +27,7 @@ import (
 	"github.com/ghdrope/court/internal/incident"
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/utils/ptr"
 )
 
 // EnrichContainersMetadataWithLogs attaches logs to container metadata.
@@ -110,6 +111,9 @@ func fetchContainerLogs(
 			GetLogs(podName, &v1.PodLogOptions{
 				Container: container,
 				Previous:  previous,
+				// The failure is usually at the end of the logs.
+				TailLines:  ptr.To(maxLogLines),
+				LimitBytes: ptr.To(int64(maxLogBytes)),
 			})
 
 		stream, err := req.Stream(ctx)
@@ -122,7 +126,6 @@ func fetchContainerLogs(
 			}
 		}()
 
-		// readLogs fetches logs for either current or previous container instance.
 		limited := io.LimitReader(stream, maxLogBytes)
 
 		var buf bytes.Buffer
