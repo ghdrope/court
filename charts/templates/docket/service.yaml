@@ -4,7 +4,6 @@ metadata:
   name: docket
   namespace: {{ .Release.Namespace }}
   labels:
-    app.kubernetes.io/name: docket
     {{- include "court.labels" . | nindent 4 }}
   
 spec:

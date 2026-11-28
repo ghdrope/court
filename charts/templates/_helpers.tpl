@@ -67,10 +67,11 @@ app.kubernetes.io/component: {{ .component }}
 # ------------------------------------------------------------
 
 {{/*
-PostgreSQL connection string
+PostgreSQL connection string. $(POSTGRES_PASSWORD) is expanded by Kubernetes
+from the POSTGRES_PASSWORD env var, which must be defined before it.
 */}}
 {{- define "court.database.url" -}}
-postgres://{{ .Values.archive.auth.user }}:{{ .Values.archive.auth.password }}@{{ include "court.archive.host" . }}:{{ .Values.archive.service.port }}/{{ .Values.archive.auth.database }}
+postgres://{{ .Values.archive.auth.user }}:$(POSTGRES_PASSWORD)@{{ include "court.archive.host" . }}:{{ .Values.archive.service.port }}/{{ .Values.archive.auth.database }}
 {{- end -}}
 
 {{/*
