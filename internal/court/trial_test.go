@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	"github.com/ghdrope/court/internal/incident"
+	"github.com/ghdrope/court/internal/suit"
 	"go.uber.org/zap"
 )
 
@@ -65,5 +66,46 @@ func TestCloseTrial_NoSuit(t *testing.T) {
 	err := svc.CloseTrial(ctx, "missing", "test")
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
+	}
+}
+
+// TestCreateTrial_KeepsExistingIssue verifies an incident processed twice
+// doesn't open a second issue.
+func TestCreateTrial_KeepsExistingIssue(t *testing.T) {
+	repo := NewFakeSuitRepository()
+	vcsClient := &FakeVCSClient{}
+	svc := New(repo, vcsClient, zap.NewNop())
+
+	inc := &incident.IncidentReport{ID: "ns/pod/uid", VCSRepoURL: "https://github.com/org/repo"}
+
+	for range 2 {
+		if err := svc.CreateTrial(context.Background(), inc); err != nil {
+			t.Fatalf("CreateTrial() error: %v", err)
+		}
+	}
+
+	if len(vcsClient.CreatedIssues) != 1 {
+		t.Errorf("created issues = %v; want 1", vcsClient.CreatedIssues)
+	}
+}
+
+// TestCloseTrial_WithoutIssue verifies a suit whose issue was never created
+// is still closed.
+func TestCloseTrial_WithoutIssue(t *testing.T) {
+	repo := NewFakeSuitRepository()
+	vcsClient := &FakeVCSClient{}
+	svc := New(repo, vcsClient, zap.NewNop())
+
+	repo.Suits["ns/pod/uid"] = &suit.Suit{ID: "suit-1", IncidentID: "ns/pod/uid", Status: suit.StatusOpen}
+
+	if err := svc.CloseTrial(context.Background(), "ns/pod/uid", "pod_deleted"); err != nil {
+		t.Fatalf("CloseTrial() error: %v", err)
+	}
+
+	if got := repo.Suits["ns/pod/uid"].Status; got != suit.StatusClosed {
+		t.Errorf("suit status = %s; want closed", got)
+	}
+	if len(vcsClient.ClosedIssues) != 0 {
+		t.Errorf("closed issues = %v; want none", vcsClient.ClosedIssues)
 	}
 }

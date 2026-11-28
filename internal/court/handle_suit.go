@@ -41,7 +41,10 @@ func (s *Service) CreateSuit(
 	log := s.Log.With(zap.String("incident_id", inc.ID))
 
 	existing, err := s.Repo.GetByIncidentID(ctx, inc.ID)
-	if err == nil && existing != nil {
+	if err != nil {
+		return nil, fmt.Errorf("get suit: %w", err)
+	}
+	if existing != nil {
 		log.Info("suit already exists")
 		return existing, nil
 	}
