@@ -1,40 +1,71 @@
 # Court
 
-Automatically turn Kubernetes failures into actionable issues and AI-assisted fixes.
+Court watches the pods in a Kubernetes cluster and, when one fails, opens a GitHub issue in the workload's repository with everything needed to fix it: the pod's events, the last lines of each container's logs, and instructions an AI agent (or a person) can follow. When the pod recovers, Court closes the issue.
 
-Court reduces the time between **failure detection** and **fix delivery** by catching runtime signals, structuring them as incidents, and routing them directly to your codebase.
+It saves the usual routine of `kubectl describe`, `kubectl logs`, copying the output into an issue and remembering to close it later.
 
-When something fails in your cluster, Court:
+> Court is at an early stage and only supports GitHub for now. Feedback and ideas are very welcome.
 
-- captures context from `kubectl describe` and logs
-- build a structured `IncidentReport`
-- routes it to the correct repository
-- creates a ready-to-use issue in your VCS
-- enables possibility to AI-assisted fixes (e.g. via GitHub Copilot or other agents)
+## How it works
 
-From failure to fix in a single flow.
+Court runs four components in its own namespace, all installed by the Helm chart:
 
----
+| Component | What it does |
+| --- | --- |
+| **Officer** | Kubernetes controller. Watches pods, detects failures and builds an incident report. It only reads the cluster. |
+| **Court** | Worker. Turns each new incident into a GitHub issue, and closes it when the incident is resolved. |
+| **Docket** | Redis. Carries the events between Officer and Court. |
+| **Archive** | PostgreSQL. Stores the incidents and their state. |
 
-## Getting Started
+1. A pod fails.
+2. Officer collects its events and logs, stores an incident in Archive and publishes an event on Docket.
+3. Court opens an issue in the pod's repository and tracks it (a *suit*).
+4. Someone, or an AI agent, fixes the problem.
+5. Officer sees the pod recover (or disappear) and asks Court to close the suit, which closes the issue.
 
-1. Create namespace
+### What counts as a failure
+
+Pods are only checked once they are 30 seconds old, to skip normal startup. A pod has failed when:
+
+- a container exited with a non-zero code;
+- a container is stuck in `CrashLoopBackOff`, `ImagePullBackOff`, `ErrImagePull` or `RunContainerError`;
+- the pod phase is `Failed`;
+- the pod has been running for over a minute without becoming ready.
+
+### When an issue is closed
+
+- The pod was deleted, or recreated (same name, new pod).
+- The pod completed successfully, or is running and ready with no failing containers.
+
+### Which repository gets the issue
+
+Court reads the `court.dev/repository` annotation of the pod:
+
+```yaml
+metadata:
+  annotations:
+    court.dev/repository: https://github.com/your-org/your-repo
+```
+
+Pods without it are ignored, and so are pods in the `court` namespace.
+
+## Getting started
+
+1. Create the namespace:
 
     ```bash
     kubectl create namespace court
     ```
 
-2. Create VCS token secret
-
-    Court creates issues in your GitHub repository.
-
-    You must provide a token with issues read/write permissions.
+2. Create a GitHub token with **Issues: read and write** on the repositories Court should open issues in (a fine-grained token limited to those repositories is the safest), and store it in a secret:
 
     ```bash
-    kubectl create secret generic vcs-tokens \ --from-literal=GITHUB_TOKEN=<github_pat_...> \ -n court
+    kubectl create secret generic vcs-tokens \
+      --from-literal=GITHUB_TOKEN=<github_pat_...> \
+      -n court
     ```
 
-3. Helm
+3. Install the chart:
 
     ```bash
     helm repo add court https://ghdrope.github.io/court
@@ -42,110 +73,33 @@ From failure to fix in a single flow.
     helm install court court/court --namespace court
     ```
 
-### First Experiments
+To try it out step by step, including a failing workload whose issue gets fixed and closed, see [court-examples](https://github.com/ghdrope/court-examples).
 
-For your first steps, use the [official examples repository](https://github.com/ghdrope/court-examples).
+> The issues include the logs of the failing containers. If a workload might log secrets or personal data, don't point it at a public repository.
 
----
+## Configuration
 
-## How it works
+The main values of the chart:
 
-It is built around the following components:
+| Value | Default | Description |
+| --- | --- | --- |
+| `officer.clusterName` | `local-cluster` | Name shown in the issues, to tell clusters apart |
+| `court.github.existingSecret` | `vcs-tokens` | Secret with the GitHub token |
+| `court.github.existingSecretKey` | `GITHUB_TOKEN` | Key of the token in that secret |
+| `archive.auth.password` | `postgres` | PostgreSQL password, for testing only |
+| `archive.auth.existingSecret` | | Secret with a `POSTGRES_PASSWORD` key, to use instead of `archive.auth.password` |
+| `archive.persistence.size` | `10Gi` | Size of the PostgreSQL volume |
 
-- **Officer** -> detects problems inside the cluster
-- **Docket** -> redis event bus
-- **Court** -> processes incidents and drives resolution
-- **Archive** -> postgreSQL persistence layer
+## Development
 
----
+```bash
+make build-all   # build the officer and court binaries
+make test-unit   # run the unit tests
+make lint
+```
 
-## Motivation
-
-Court turns runtime signals into:
-
-- structured **incidents**
-- tracked **lifecycles (Suits)**
-- actionable **VCS issues**
-
-Instead of manually debugging, copying logs, and opening issues, Court does it automatically.
-
----
-
-## Core Concepts
-
-### `IncidentReport`
-
-Represents a failure detected in the cluster.
-
-Built from:
-
-- Pod metadata
-- K8s events
-- container logs, events, and signals
-
-### `Suit`
-
-Tracks the lifecycle of an incident.
-
-States:
-
-- `open`
-- `closed`
-
-A Suit:
-
-- references an Incident
-- links to VCS issue
-- reflects real system state
-
----
-
-## Lifecycle
-
-1. A Pod fails
-2. Officer detects the failure
-3. Context is collected
-4. Incident Report is created and persisted
-5. Event is sent through Docket (redis)
-6. Court processes it
-7. A VCS issue is created
-8. Developers (or AI agents) act on it
-9. When resolved -> Suit and issue are closed
-
----
-
-## Repository Resolution
-
-Court determines where to open an issue:
-
-1. **Pod annotation**
-
-    ```yaml
-    court.dev/repository: https://github.com/org/repo
-    ```
-
-2. **OCI image label**
-
-    ```yaml
-    org.opencontainers.image.source=https://github.com/org/repo
-    ```
-
-If neither is present, the incident is ignored.
-
----
-
-## Contributing
-
-Feedback is welcome via Issues and Discussions.
-
-This project is in an early stage ideas, experiments, and contributions can have a real impact.
-
----
+`hack/debug/` has a Docker Compose setup with Redis and PostgreSQL for running both components locally.
 
 ## License
 
-Licensed under the Apache License 2.0.
-
----
-
-Thank you ! 👩‍⚖️👨‍⚖️
+[Apache License 2.0](LICENSE)
