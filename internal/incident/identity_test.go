@@ -18,6 +18,9 @@ package incident
 
 import (
 	"testing"
+
+	v1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // TestParseIncidentID ensures valid IDs are parsed correctly.
@@ -30,12 +33,12 @@ func TestParseIncidentID(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	if pod != "ns-1" {
-		t.Errorf("expected ns-1 as pod, got %s", pod)
+	if pod != "api" {
+		t.Errorf("expected api as pod, got %s", pod)
 	}
 
-	if ns != "api" {
-		t.Errorf("expected api as namespace, got %s", ns)
+	if ns != "ns-1" {
+		t.Errorf("expected ns-1 as namespace, got %s", ns)
 	}
 
 	if uid != "uid-123" {
@@ -43,13 +46,36 @@ func TestParseIncidentID(t *testing.T) {
 	}
 }
 
-// TestParseIncidentID_Invalid ensures invalid format returns error.
+// TestParseIncidentID_RoundTrip ensures ParseIncidentID reads back the ID
+// built by BuildFromPod.
+func TestParseIncidentID_RoundTrip(t *testing.T) {
+	t.Parallel()
+
+	report, err := BuildFromPod(&v1.Pod{ObjectMeta: metav1.ObjectMeta{
+		Namespace: "payments",
+		Name:      "api-7d9f",
+		UID:       "1234-abcd",
+	}}, "cluster", "", nil, nil)
+	if err != nil {
+		t.Fatalf("BuildFromPod() error: %v", err)
+	}
+
+	pod, ns, uid, err := ParseIncidentID(report.ID)
+	if err != nil {
+		t.Fatalf("ParseIncidentID(%q) error: %v", report.ID, err)
+	}
+	if pod != "api-7d9f" || ns != "payments" || uid != "1234-abcd" {
+		t.Errorf("ParseIncidentID(%q) = pod %q, namespace %q, uid %q", report.ID, pod, ns, uid)
+	}
+}
+
+// TestParseIncidentID_Invalid ensures invalid formats return an error.
 func TestParseIncidentID_Invalid(t *testing.T) {
 	t.Parallel()
 
-	_, _, _, err := ParseIncidentID("invalid")
-
-	if err == nil {
-		t.Errorf("expected error for invalid id")
+	for _, id := range []string{"invalid", "ns/pod", "ns/pod/uid/extra", "/pod/uid", "ns//uid"} {
+		if _, _, _, err := ParseIncidentID(id); err == nil {
+			t.Errorf("ParseIncidentID(%q): expected an error", id)
+		}
 	}
 }
