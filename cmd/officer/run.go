@@ -143,7 +143,6 @@ func runOfficer(ctx context.Context) error {
 		SuitRepo:    suitRepo,
 		SuitManager: suitManager,
 		Cluster:     clusterName,
-		RDB:         rdb,
 	}
 
 	if err := ctrl.NewControllerManagedBy(mgr).
