@@ -57,6 +57,13 @@
       ],
       "groupName": "Go Packages",
       "commitMessageTopic": "Go Packages"
+    },
+    {
+      "description": "kube-openapi has no releases and must match the version k8s.io/apimachinery expects; it moves with the k8s.io packages via go mod tidy",
+      "matchPackageNames": [
+        "k8s.io/kube-openapi"
+      ],
+      "enabled": false
     }
   ]
 }
