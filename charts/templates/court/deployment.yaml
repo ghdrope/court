@@ -4,7 +4,6 @@ metadata:
   name: court
   namespace: {{ .Release.Namespace }}
   labels:
-    app.kubernetes.io/name: court
     app.kubernetes.io/component: court
     {{- include "court.labels" . | nindent 4 }}
 
@@ -34,6 +33,13 @@ spec:
             # ---------------------------
             # Archive (PostgreSQL) connection
             # ---------------------------
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ default "archive-secret" .Values.archive.auth.existingSecret }}
+                  key: POSTGRES_PASSWORD
+
+            # Uses $(POSTGRES_PASSWORD) above, so the password is only in the Secret
             - name: DATABASE_URL
               value: {{ include "court.database.url" . | quote }}
 
@@ -41,7 +47,7 @@ spec:
             # Docket (Redis)
             # ---------------------------
             - name: REDIS_ADDR
-              value: "docket:{{ .Values.docket.service.port }}"
+              value: "{{ include "court.docket.host" . }}:{{ .Values.docket.service.port }}"
 
             # ---------------------------
             # GitHub token (required)

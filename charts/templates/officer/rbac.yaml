@@ -3,35 +3,23 @@ kind: ClusterRole
 metadata:
   name: officer
   labels:
-    app.kubernetes.io/name: court
     app.kubernetes.io/component: officer
     {{- include "court.labels" . | nindent 4 }}
 
 rules:
-  # Core Kubernetes resources used by the controller
+  # Officer only reads the cluster: it watches pods, reads their logs and
+  # events to build the incident report, and never changes anything.
   - apiGroups: [""]
     resources:
-      - pods        # Watch and reconcile pods
-      - pods/log    # read pod logs (incidentReport enrichment)
-      - events      # emit and read events
-      - configmaps  # internal controller-runtime usage
+      - pods
+      - events
     verbs:
       - get
       - list
       - watch
-      - create
-      - update
-      - patch
 
-  # Leader election (controller-runtime requirement)
-  - apiGroups: ["coordination.k8s.io"]
+  - apiGroups: [""]
     resources:
-      - leases
+      - pods/log
     verbs:
       - get
-      - list
-      - watch
-      - create
-      - update
-      - patch
-      
