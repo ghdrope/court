@@ -58,9 +58,18 @@ func runCourt(cmdCtx context.Context) error {
 	// ---------------------------
 	// All configuration is strictly required at startup.
 	// Missing values cause immediate failure.
-	databaseURL := env.Must("DATABASE_URL")
-	redisAddress := env.Must("REDIS_ADDR")
-	ghToken := env.Must("GITHUB_TOKEN")
+	databaseURL, err := env.Require("DATABASE_URL")
+	if err != nil {
+		return err
+	}
+	redisAddress, err := env.Require("REDIS_ADDR")
+	if err != nil {
+		return err
+	}
+	ghToken, err := env.Require("GITHUB_TOKEN")
+	if err != nil {
+		return err
+	}
 
 	logger.Info("configuration loaded")
 
@@ -86,12 +95,12 @@ func runCourt(cmdCtx context.Context) error {
 	// Initialize persistence schemas
 	suitRepo := suit.NewRepository(db.DB)
 	if err := suitRepo.InitSchema(cmdCtx); err != nil {
-		return fmt.Errorf("init incident schema: %w", err)
+		return fmt.Errorf("init suit schema: %w", err)
 	}
 
 	incidentRepo := incident.NewRepository(db.DB)
 	if err := incidentRepo.InitSchema(cmdCtx); err != nil {
-		return fmt.Errorf("init suit schema: %w", err)
+		return fmt.Errorf("init incident schema: %w", err)
 	}
 
 	// ---------------------------
@@ -168,21 +177,32 @@ func runCourt(cmdCtx context.Context) error {
 	// Consumers run independently and are expected to run indefinitely
 	// until the context is cancelled.
 	//
-	// Any fatal error inside a consumer terminates the process.
-	go func() {
-		if err := incidentConsumer.Start(cmdCtx, svc); err != nil {
-			logger.Fatal("incident consumer failed", zap.Error(err))
+	// If one consumer fails, the other is stopped and the error is returned,
+	// so the deferred cleanup (database, log flush) still runs.
+	ctx, cancel := context.WithCancel(cmdCtx)
+	defer cancel()
+
+	errs := make(chan error, 2)
+	run := func(name string, start func(context.Context, *court.Service) error) {
+		if err := start(ctx, svc); err != nil {
+			errs <- fmt.Errorf("%s: %w", name, err)
+			return
 		}
-	}()
+		errs <- nil
+	}
+	go run("incident consumer", incidentConsumer.Start)
+	go run("close consumer", closeConsumer.Start)
 
-	go func() {
-		if err := closeConsumer.Start(cmdCtx, svc); err != nil {
-			logger.Fatal("close consumer failed", zap.Error(err))
-		}
-	}()
+	// Blocks 'til context cancellation or a consumer failure
+	err = <-errs
+	cancel()
+	if otherErr := <-errs; err == nil {
+		err = otherErr
+	}
 
-	// // Blocks 'til context cancellation
-	<-cmdCtx.Done()
-
-	return nil
+	// Consumers stop with a context error on shutdown: that's not a failure.
+	if cmdCtx.Err() != nil {
+		return nil
+	}
+	return err
 }

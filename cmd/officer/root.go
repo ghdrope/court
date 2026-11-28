@@ -36,7 +36,7 @@ var rootCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 
 		// Default behavior when no subcommand is provided
-		_ = cmd.HelpFunc()
+		_ = cmd.Help()
 	},
 }
 
