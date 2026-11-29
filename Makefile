@@ -4,7 +4,7 @@
 # Run `make help` to list the targets.
 
 PROJECT_NAME := court
-MIN_COVERAGE := 45.0
+MIN_COVERAGE := 65.0
 COMPONENTS := officer court
 HELM_CHART := charts
 
