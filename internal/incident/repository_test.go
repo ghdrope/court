@@ -19,6 +19,7 @@ package incident
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
@@ -130,7 +131,7 @@ func TestRepository_GetByID_NotFound(t *testing.T) {
 		t.Errorf("expected error for missing incident")
 	}
 
-	if err != ErrNotFound {
+	if !errors.Is(err, ErrNotFound) {
 		t.Errorf("expected ErrNotFound, got %v", err)
 	}
 }

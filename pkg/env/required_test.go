@@ -17,6 +17,7 @@ limitations under the License.
 package env
 
 import (
+	"errors"
 	"testing"
 
 	testhelper "github.com/ghdrope/court/internal/testhelper"
@@ -57,7 +58,7 @@ func TestRequire(t *testing.T) {
 					t.Fatalf("expected error, got nil")
 				}
 
-				if _, ok := err.(MissingError); !ok {
+				if !errors.As(err, new(MissingError)) {
 					t.Fatalf("expected MissingError, got %T", err)
 				}
 

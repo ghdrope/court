@@ -69,7 +69,7 @@ func (r *PodReconciler) Reconcile(
 	}
 
 	// Consume recovery hints (one-shot)
-	r.processRecoveryHints(ctx)
+	r.processRecoveryHints()
 
 	var pod v1.Pod
 	err := r.Get(ctx, req.NamespacedName, &pod)
@@ -179,7 +179,7 @@ func firstImage(pod *v1.Pod) string {
 }
 
 // processRecoveryHints consumes recovery hints once per reconciliation cycle.
-func (r *PodReconciler) processRecoveryHints(ctx context.Context) {
+func (r *PodReconciler) processRecoveryHints() {
 
 	logger := r.Log.WithName("recovery-hints")
 

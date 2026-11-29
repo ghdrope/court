@@ -45,7 +45,7 @@ type Suit struct {
 	// CreatedAt is when the Suit was created.
 	CreatedAt time.Time
 
-	// ClosedAt is wehn the Suit was closed (nil if still open).
+	// ClosedAt is when the Suit was closed (nil if still open).
 	ClosedAt *time.Time
 
 	// VCSIssueURL is the external issue tracking URL.

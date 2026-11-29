@@ -86,14 +86,14 @@ func TestEvaluateSuitClosure(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 
-			close, reason := EvaluateSuitClosure(
+			shouldClose, reason := EvaluateSuitClosure(
 				tt.pod,
 				tt.expectedUID,
 				tt.metadata,
 			)
 
-			if close != tt.expectClose {
-				t.Errorf("expected close=%v, got %v", tt.expectClose, close)
+			if shouldClose != tt.expectClose {
+				t.Errorf("expected close=%v, got %v", tt.expectClose, shouldClose)
 			}
 
 			if reason != tt.expectReason {
