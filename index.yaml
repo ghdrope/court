@@ -3,6 +3,26 @@ entries:
   court:
   - apiVersion: v2
     appVersion: "0.2"
+    created: "2026-11-29T16:59:29.824099+01:00"
+    description: Helm chart for deploying Court
+    digest: 4f834df658cdd0000f3531da95c3c7f7fcbd3e99090c4b2acda41298422a7489
+    home: https://github.com/ghdrope/court
+    keywords:
+    - court
+    - kubernetes
+    maintainers:
+    - email: 0coasts-gearing@icloud.com
+      name: Pedro Cozinheiro
+      url: https://github.com/ghdrope
+    name: court
+    sources:
+    - https://github.com/ghdrope/court
+    type: application
+    urls:
+    - https://ghdrope.github.io/court/court-0.7.0.tgz
+    version: 0.7.0
+  - apiVersion: v2
+    appVersion: "0.2"
     created: "2026-11-29T16:51:33.757851+01:00"
     description: Helm chart for deploying Court
     digest: 4152d93432635a613f58f310c6ca556b45267abbb882b37f072025433dc490f5
@@ -160,4 +180,4 @@ entries:
     urls:
     - https://ghdrope.github.io/court/court-0.0.1.tgz
     version: 0.0.1
-generated: "2026-11-29T16:51:33.757292+01:00"
+generated: "2026-11-29T16:59:29.822917+01:00"
