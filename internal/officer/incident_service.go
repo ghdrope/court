@@ -31,6 +31,12 @@ const (
 	SuitCloseRequestedStream = "suit.close.requested"
 )
 
+// EventPublisher publishes lifecycle events to a Redis stream. It is
+// satisfied by *goredis.Client.
+type EventPublisher interface {
+	XAdd(ctx context.Context, a *goredis.XAddArgs) *goredis.StringCmd
+}
+
 // IncidentService defines incident lifecycle operations.
 type IncidentService interface {
 	HandleIncident(ctx context.Context, r *incident.IncidentReport) error
@@ -58,12 +64,12 @@ type SuitRepository interface {
 type Service struct {
 	IncidentRepo IncidentRepository
 	SuitRepo     SuitRepository
-	RDB          *goredis.Client
+	RDB          EventPublisher
 	Log          logr.Logger
 }
 
 // New creates a new service.
-func New(incidentRepo IncidentRepository, suitRepo SuitRepository, rdb *goredis.Client, logger logr.Logger) *Service {
+func New(incidentRepo IncidentRepository, suitRepo SuitRepository, rdb EventPublisher, logger logr.Logger) *Service {
 	return &Service{
 		IncidentRepo: incidentRepo,
 		SuitRepo:     suitRepo,

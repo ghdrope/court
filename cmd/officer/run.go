@@ -46,9 +46,18 @@ func runOfficer(ctx context.Context) error {
 	// ---------------------------
 	// All configuration is strictly required at startup.
 	// Missing values cause immediate failure.
-	databaseURL := env.Must("DATABASE_URL")
-	redisAddress := env.Must("REDIS_ADDR")
-	clusterName := env.Must("CLUSTER_NAME")
+	databaseURL, err := env.Require("DATABASE_URL")
+	if err != nil {
+		return err
+	}
+	redisAddress, err := env.Require("REDIS_ADDR")
+	if err != nil {
+		return err
+	}
+	clusterName, err := env.Require("CLUSTER_NAME")
+	if err != nil {
+		return err
+	}
 
 	logger.Info("configuration loaded",
 		"cluster", clusterName,
@@ -143,7 +152,6 @@ func runOfficer(ctx context.Context) error {
 		SuitRepo:    suitRepo,
 		SuitManager: suitManager,
 		Cluster:     clusterName,
-		RDB:         rdb,
 	}
 
 	if err := ctrl.NewControllerManagedBy(mgr).

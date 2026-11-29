@@ -27,16 +27,17 @@ import (
 //
 //	namespace/pod/uid
 //
-// UID is used only for uniqueness and may be ignored by consumers.
+// It is the inverse of the ID built by BuildFromPod. Kubernetes names can't
+// contain "/", so any other number of parts is invalid.
 func ParseIncidentID(id string) (pod string, namespace string, uid string, err error) {
 	parts := strings.Split(id, "/")
 
-	if len(parts) < 3 {
+	if len(parts) != 3 || parts[0] == "" || parts[1] == "" {
 		return "", "", "", fmt.Errorf("invalid incident id format: %s", id)
 	}
 
-	pod = parts[0]
-	namespace = parts[1]
+	namespace = parts[0]
+	pod = parts[1]
 	uid = parts[2]
 
 	return pod, namespace, uid, nil

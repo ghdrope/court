@@ -21,7 +21,6 @@ import (
 
 	"github.com/ghdrope/court/internal/incident"
 	"github.com/go-logr/logr"
-	goredis "github.com/redis/go-redis/v9"
 
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
@@ -47,7 +46,6 @@ type PodReconciler struct {
 	Cluster string
 
 	ImageMetadataProvider ImageMetadataProvider
-	RDB                   *goredis.Client
 
 	RecoveryHints []RecoveryHint
 }
@@ -71,7 +69,7 @@ func (r *PodReconciler) Reconcile(
 	}
 
 	// Consume recovery hints (one-shot)
-	r.processRecoveryHints(ctx)
+	r.processRecoveryHints()
 
 	var pod v1.Pod
 	err := r.Get(ctx, req.NamespacedName, &pod)
@@ -181,7 +179,7 @@ func firstImage(pod *v1.Pod) string {
 }
 
 // processRecoveryHints consumes recovery hints once per reconciliation cycle.
-func (r *PodReconciler) processRecoveryHints(ctx context.Context) {
+func (r *PodReconciler) processRecoveryHints() {
 
 	logger := r.Log.WithName("recovery-hints")
 
@@ -237,12 +235,19 @@ func (r *PodReconciler) reconcileOpenSuits(ctx context.Context) {
 			Pods(ns).
 			Get(ctx, podName, metav1.GetOptions{})
 
-		// Pod deleted -> close suit
-		if err != nil {
+		// Pod deleted -> close suit. Any other error (API unavailable,
+		// timeout, ...) says nothing about the pod, so the suit stays open.
+		if errors.IsNotFound(err) {
 			r.SuitManager.emitSuitCloseRequested(
 				ctx,
 				suit.IncidentID,
 				"pod_deleted",
+			)
+			continue
+		}
+		if err != nil {
+			logger.Error(err, "failed to get pod, keeping suit open",
+				"incident_id", suit.IncidentID,
 			)
 			continue
 		}
@@ -263,7 +268,7 @@ func (r *PodReconciler) reconcileOpenSuits(ctx context.Context) {
 				reason,
 			)
 
-			logger.Info("suit closed",
+			logger.Info("suit close requested",
 				"incident_id", suit.IncidentID,
 				"reason", reason,
 			)

@@ -21,6 +21,7 @@ import (
 	"fmt"
 
 	"github.com/ghdrope/court/internal/incident"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 )
@@ -87,9 +88,16 @@ func (s *Service) RecoverOpenIncidents(
 			Pods(ns).
 			Get(ctx, podName, metav1.GetOptions{})
 
-		// POD DOES NOT EXIST → hard close
-		if err != nil {
+		// POD DOES NOT EXIST → hard close. Any other error says nothing
+		// about the pod, so the suit stays open.
+		if apierrors.IsNotFound(err) {
 			manager.emitSuitCloseRequested(ctx, suit.IncidentID, "pod_deleted")
+			continue
+		}
+		if err != nil {
+			logger.Error(err, "failed to get pod, keeping suit open",
+				"incident_id", suit.IncidentID,
+			)
 			continue
 		}
 
@@ -124,7 +132,7 @@ func (s *Service) RecoverOpenIncidents(
 			// All other closure cases
 			manager.emitSuitCloseRequested(ctx, suit.IncidentID, reason)
 
-			logger.Info("suit closed",
+			logger.Info("suit close requested",
 				"incident_id", suit.IncidentID,
 				"reason", reason,
 			)

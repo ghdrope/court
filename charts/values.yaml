@@ -20,7 +20,8 @@ archive:
     # Dev only (use existingSecret in production)
     password: postgres
 
-    # Name of an existing secret containing POSTGES_PASSWORD
+    # Name of an existing secret with a POSTGRES_PASSWORD key. When set,
+    # the chart doesn't create the secret and ignores "password" above.
     existingSecret: ""
   
   service:
@@ -47,8 +48,3 @@ court:
     existingSecret: vcs-tokens
     existingSecretKey: GITHUB_TOKEN
 
-# ------------------------------------------------------------
-# NETWORKPOLICY
-# ------------------------------------------------------------
-networkPolicy:
-  enabled: true

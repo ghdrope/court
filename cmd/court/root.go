@@ -30,7 +30,7 @@ import (
 //   - display help when invoked without arguments
 var rootCmd = &cobra.Command{
 	Use:   "court",
-	Short: "Court Court CLI",
+	Short: "Court CLI",
 	Long:  "Court consumes incidents and manages suits lifecycle",
 	Args:  cobra.NoArgs,
 	Run: func(cmd *cobra.Command, args []string) {

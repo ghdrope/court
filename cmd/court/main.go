@@ -17,11 +17,13 @@ limitations under the License.
 package main
 
 import (
+	"context"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/ghdrope/court/pkg/utils"
 	"go.uber.org/zap"
-	"k8s.io/sample-controller/pkg/signals"
 )
 
 // main bootstraps the Court process.
@@ -33,8 +35,15 @@ import (
 //
 // The process exits with status 1 if any fatal error occurs during runtime.
 func main() {
+	os.Exit(run())
+}
+
+// run is main without os.Exit, so the deferred calls (signal handler, log
+// flush) always run before the process exits.
+func run() int {
 	// ctx is cancelled on SIGINT/SIGTERM to ensure graceful shutdown
-	ctx := signals.SetupSignalHandler()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
 	logger, err := zap.NewProduction()
 	if err != nil {
@@ -53,8 +62,9 @@ func main() {
 
 	if err := Execute(ctx); err != nil {
 		zap.L().Error("fatal error during execution", zap.Error(err))
-		os.Exit(1)
+		return 1
 	}
 
 	zap.L().Info("shutdown complete")
+	return 0
 }

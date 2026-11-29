@@ -44,7 +44,11 @@ func (r *PodReconciler) fetchPodEvents(
 
 	eventList, err := r.KubeClient.CoreV1().
 		Events(namespace).
-		List(ctx, metav1.ListOptions{})
+		List(ctx, metav1.ListOptions{
+			// Let the API server filter, instead of listing every event
+			// in the namespace.
+			FieldSelector: "involvedObject.uid=" + string(pod.UID),
+		})
 
 	if err != nil {
 		return nil, err

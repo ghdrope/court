@@ -17,8 +17,10 @@ limitations under the License.
 package issue
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/ghdrope/court/internal/incident"
 	"github.com/ghdrope/court/internal/testhelper"
 )
 
@@ -37,5 +39,37 @@ func TestBuildFromIncidentReport(t *testing.T) {
 
 	if issue.Body == "" {
 		t.Fatalf("expected body to be set")
+	}
+}
+
+// TestBuildFromIncidentReport_LongLogs verifies the body stays under the
+// GitHub limit and keeps the last log lines, where the failure usually is.
+func TestBuildFromIncidentReport_LongLogs(t *testing.T) {
+	logs := make([]string, 5000)
+	for i := range logs {
+		logs[i] = strings.Repeat("x", 100)
+	}
+	logs[len(logs)-1] = "panic: nil pointer dereference"
+
+	inc := &incident.IncidentReport{
+		ID: "ns/pod/uid",
+		ContainersMetadata: []incident.ContainerMetadata{
+			{Container: "api", ImageName: "api:1", Logs: logs},
+		},
+	}
+
+	got := BuildFromIncidentReport(inc)
+
+	if len(got.Body) > maxBodyLength {
+		t.Errorf("body length = %d; want <= %d", len(got.Body), maxBodyLength)
+	}
+	if !strings.Contains(got.Body, "panic: nil pointer dereference") {
+		t.Error("body lost the last log line")
+	}
+	if !strings.Contains(got.Body, "earlier lines omitted") {
+		t.Error("body doesn't say lines were omitted")
+	}
+	if len(inc.ContainersMetadata[0].Logs) != 5000 {
+		t.Error("BuildFromIncidentReport modified the incident")
 	}
 }

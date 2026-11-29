@@ -18,6 +18,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -41,7 +42,7 @@ func TestPingWithRetry_ContextCancel(t *testing.T) {
 		t.Fatal("expected error due to context cancellation")
 	}
 
-	if err != context.Canceled {
+	if !errors.Is(err, context.Canceled) {
 		t.Errorf("unexpected error: got %v, want context.Canceled", err)
 	}
 }
