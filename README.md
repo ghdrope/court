@@ -100,7 +100,13 @@ The main values of the chart:
 | `court.github.existingSecretKey` | `GITHUB_TOKEN` | Key of the token in that secret |
 | `archive.auth.password` | `postgres` | PostgreSQL password, for testing only |
 | `archive.auth.existingSecret` | | Secret with a `POSTGRES_PASSWORD` key, to use instead of `archive.auth.password` |
+| `archive.persistence.enabled` | `true` | Keep PostgreSQL data on a volume; `false` uses an `emptyDir`, for testing |
 | `archive.persistence.size` | `10Gi` | Size of the PostgreSQL volume |
+| `networkPolicy.enabled` | `true` | Only Officer and Court can reach PostgreSQL and Redis (needs a CNI that enforces NetworkPolicies) |
+
+### Upgrading to chart 0.6.0
+
+Charts up to 0.5.0 mounted the PostgreSQL volume on a path the image no longer uses, so the data lived in the container and was lost on every restart of the archive pod. 0.6.0 fixes the mount and moves to PostgreSQL 19. Since the old volumes hold no data, there is nothing to migrate: `helm upgrade` is enough.
 
 ## Reliability
 
@@ -112,11 +118,13 @@ The main values of the chart:
 
 - **Restarts.** Officer checks every open suit as soon as it starts, so pods that recovered or were deleted while it was down get their issues closed.
 - **Health probes.** Officer and Court serve `/healthz` (liveness) and `/readyz` (readiness: database and Redis reachable) on port 8081, used by the chart's probes.
-- **Least privilege.** Officer can only read pods, their logs and events.
+- **Least privilege.** Officer can only read pods, their logs and events, and the NetworkPolicies only let Officer and Court reach PostgreSQL and Redis.
+- **GitHub errors are classified** (authentication, permissions, not found, validation, rate limit, server, network), so the logs show whether a failure is temporary and worth retrying.
 
 ### Known limitations
 
-- GitHub is the only supported VCS.
+- GitHub is the only supported VCS. The VCS client is an interface, so GitLab and others can be added without changing the rest.
+- Incidents are tracked per pod: a Deployment whose replicas all fail opens one issue per pod.
 - Officer runs as a single replica: it has no leader election, so a second replica would report every incident twice.
 - If Court creates an issue but fails to save its URL, the retry opens a second issue for the same incident.
 
