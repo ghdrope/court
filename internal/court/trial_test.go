@@ -109,3 +109,32 @@ func TestCloseTrial_WithoutIssue(t *testing.T) {
 		t.Errorf("closed issues = %v; want none", vcsClient.ClosedIssues)
 	}
 }
+
+// TestCreateTrial_ReopensClosedSuit verifies a pod that fails again after
+// its issue was closed gets a new issue on the same suit.
+func TestCreateTrial_ReopensClosedSuit(t *testing.T) {
+	repo := NewFakeSuitRepository()
+	vcsClient := &FakeVCSClient{}
+	svc := New(repo, vcsClient, zap.NewNop())
+
+	inc := &incident.IncidentReport{ID: "ns/pod/uid", VCSRepoURL: "https://github.com/org/repo"}
+	ctx := context.Background()
+
+	if err := svc.CreateTrial(ctx, inc); err != nil {
+		t.Fatalf("CreateTrial() error: %v", err)
+	}
+	if err := svc.CloseTrial(ctx, inc.ID, "pod_resolved"); err != nil {
+		t.Fatalf("CloseTrial() error: %v", err)
+	}
+	if err := svc.CreateTrial(ctx, inc); err != nil {
+		t.Fatalf("CreateTrial() after close error: %v", err)
+	}
+
+	got := repo.Suits[inc.ID]
+	if got.Status != suit.StatusOpen || got.VCSIssueURL == "" {
+		t.Errorf("suit = %+v; want open with an issue", got)
+	}
+	if len(vcsClient.CreatedIssues) != 2 || len(vcsClient.ClosedIssues) != 1 {
+		t.Errorf("created %d and closed %d issues; want 2 and 1", len(vcsClient.CreatedIssues), len(vcsClient.ClosedIssues))
+	}
+}

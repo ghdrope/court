@@ -17,11 +17,21 @@ Court runs four components in its own namespace, all installed by the Helm chart
 | **Docket** | Redis. Carries the events between Officer and Court. |
 | **Archive** | PostgreSQL. Stores the incidents and their state. |
 
+```mermaid
+flowchart LR
+    pods[Pods] -- watch --> officer[Officer]
+    officer -- incidents --> archive[(Archive<br>PostgreSQL)]
+    officer -- incident.created<br>suit.close.requested --> docket[(Docket<br>Redis Streams)]
+    docket --> court[Court]
+    court -- suits --> archive
+    court -- open / close issues --> github[GitHub]
+```
+
 1. A pod fails.
 2. Officer collects its events and logs, stores an incident in Archive and publishes an event on Docket.
 3. Court opens an issue in the pod's repository and tracks it (a *suit*).
 4. Someone, or an AI agent, fixes the problem.
-5. Officer sees the pod recover (or disappear) and asks Court to close the suit, which closes the issue.
+5. Officer checks the open suits every 30 seconds. When the pod has recovered (or is gone), it asks Court to close the suit, which closes the issue.
 
 ### What counts as a failure
 
@@ -35,7 +45,9 @@ Pods are only checked once they are 30 seconds old, to skip normal startup. A po
 ### When an issue is closed
 
 - The pod was deleted, or recreated (same name, new pod).
-- The pod completed successfully, or is running and ready with no failing containers.
+- The pod completed successfully, or has been running and ready for 2 minutes with no failing containers. The wait keeps a pod that crashes every few minutes from closing and reopening issues on every restart.
+
+If the pod fails again after its issue was closed, Court reopens the suit and opens a new issue with the new logs and events.
 
 ### Which repository gets the issue
 
@@ -47,7 +59,7 @@ metadata:
     court.dev/repository: https://github.com/your-org/your-repo
 ```
 
-Pods without it are ignored, and so are pods in the `court` namespace.
+Pods without it are ignored, and so are the pods in Court's own namespace.
 
 ## Getting started
 
@@ -88,7 +100,33 @@ The main values of the chart:
 | `court.github.existingSecretKey` | `GITHUB_TOKEN` | Key of the token in that secret |
 | `archive.auth.password` | `postgres` | PostgreSQL password, for testing only |
 | `archive.auth.existingSecret` | | Secret with a `POSTGRES_PASSWORD` key, to use instead of `archive.auth.password` |
+| `archive.persistence.enabled` | `true` | Keep PostgreSQL data on a volume; `false` uses an `emptyDir`, for testing |
 | `archive.persistence.size` | `10Gi` | Size of the PostgreSQL volume |
+| `networkPolicy.enabled` | `true` | Only Officer and Court can reach PostgreSQL and Redis (needs a CNI that enforces NetworkPolicies) |
+
+### Upgrading to chart 0.6.0
+
+Charts up to 0.5.0 mounted the PostgreSQL volume on a path the image no longer uses, so the data lived in the container and was lost on every restart of the archive pod. 0.6.0 fixes the mount and moves to PostgreSQL 19. Since the old volumes hold no data, there is nothing to migrate: `helm upgrade` is enough.
+
+## Reliability
+
+- **No lost events.** Court acknowledges an event only after handling it. If handling fails (GitHub or the database is down) or Court crashes, the event is delivered again after a minute, to any Court replica. After 5 failed attempts it is moved to a dead-letter stream (`incident.created.dead`, `suit.close.requested.dead`) instead of being retried forever:
+
+    ```bash
+    kubectl exec -n court deploy/docket -- redis-cli XRANGE incident.created.dead - +
+    ```
+
+- **Restarts.** Officer checks every open suit as soon as it starts, so pods that recovered or were deleted while it was down get their issues closed.
+- **Health probes.** Officer and Court serve `/healthz` (liveness) and `/readyz` (readiness: database and Redis reachable) on port 8081, used by the chart's probes.
+- **Least privilege.** Officer can only read pods, their logs and events, and the NetworkPolicies only let Officer and Court reach PostgreSQL and Redis.
+- **GitHub errors are classified** (authentication, permissions, not found, validation, rate limit, server, network), so the logs show whether a failure is temporary and worth retrying.
+
+### Known limitations
+
+- GitHub is the only supported VCS. The VCS client is an interface, so GitLab and others can be added without changing the rest.
+- Incidents are tracked per pod: a Deployment whose replicas all fail opens one issue per pod.
+- Officer runs as a single replica: it has no leader election, so a second replica would report every incident twice.
+- If Court creates an issue but fails to save its URL, the retry opens a second issue for the same incident.
 
 ## Development
 

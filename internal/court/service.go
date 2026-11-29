@@ -33,6 +33,7 @@ type SuitRepository interface {
 	UpdateVCSInfo(ctx context.Context, s *suit.Suit) error
 	GetByIncidentID(ctx context.Context, incidentID string) (*suit.Suit, error)
 	Close(ctx context.Context, id string) error
+	Reopen(ctx context.Context, id string) error
 }
 
 // VCSClient defines a generic version control system interface.
@@ -58,78 +59,4 @@ func New(repo SuitRepository, vcsClient VCSClient, log *zap.Logger) *Service {
 		VCS:  vcsClient,
 		Log:  log,
 	}
-}
-
-// FakeSuitRepository is an in-memory implementation of SuitRepository used for testing.
-type FakeSuitRepository struct {
-	Suits map[string]*suit.Suit
-}
-
-// NewFakeSuitRepository creates an initialized in-memory repository for tests.
-func NewFakeSuitRepository() *FakeSuitRepository {
-	return &FakeSuitRepository{
-		Suits: map[string]*suit.Suit{},
-	}
-}
-
-// Insert stores a Suit in memory indexed by IncidentID.
-func (f *FakeSuitRepository) Insert(ctx context.Context, s *suit.Suit) error {
-	f.Suits[s.IncidentID] = s
-	return nil
-}
-
-// UpdateVCSInfo updates an existing Suit in memory with new VCS metadata.
-func (f *FakeSuitRepository) UpdateVCSInfo(ctx context.Context, s *suit.Suit) error {
-	f.Suits[s.IncidentID] = s
-	return nil
-}
-
-// GetByIncidentID retrieves a Suit by IncidentID.
-// Returns nil if no Suit is found.
-func (f *FakeSuitRepository) GetByIncidentID(ctx context.Context, incidentID string) (*suit.Suit, error) {
-	if s, ok := f.Suits[incidentID]; ok {
-		return s, nil
-	}
-	return nil, nil
-}
-
-// Close marks a Suit as closed in memory.
-// If no matching Suit is found, the operation is a no-op.
-func (f *FakeSuitRepository) Close(ctx context.Context, id string) error {
-	for _, s := range f.Suits {
-		if s.ID == id {
-			s.Status = suit.StatusClosed
-			return nil
-		}
-	}
-	return nil
-}
-
-// FakeVCSClient is an in-memory stub implementation of VCSClient for tests.
-//
-// It records created and closed issues without performing external calls.
-type FakeVCSClient struct {
-	// CreatedIssues stores URLs of issues created during tests.
-	CreatedIssues []string
-
-	// ClosedIssues stores URLs of issues closed during tests.
-	ClosedIssues []string
-}
-
-// CreateIssue simulates issue creation by returning a deterministic URL
-// and recording it in memory.
-func (f *FakeVCSClient) CreateIssue(ctx context.Context, owner, repo string, issue vcs.Issue) (vcs.IssueResult, error) {
-	url := "https://vcs.test/" + owner + "/" + repo + "/issues/1"
-	f.CreatedIssues = append(f.CreatedIssues, url)
-
-	return vcs.IssueResult{
-		URL: url,
-	}, nil
-}
-
-// CloseIssue simulates closing an issue by recording the URL in memory.
-func (f *FakeVCSClient) CloseIssue(ctx context.Context, issueURL string) (vcs.CloseResult, error) {
-	f.ClosedIssues = append(f.ClosedIssues, issueURL)
-
-	return vcs.CloseResult{}, nil
 }

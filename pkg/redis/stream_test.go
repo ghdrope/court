@@ -21,76 +21,35 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/ghdrope/court/internal/testhelper"
+	"github.com/alicebob/miniredis/v2"
 	goredis "github.com/redis/go-redis/v9"
 )
 
-// TestEnsureGroup_Success verifies that EnsureGroup succeeds when no error is returned.
-func TestEnsureGroup_Success(t *testing.T) {
-	rdb := &testhelper.FakeRedisClient{
-		XGroupCreateMkStreamFunc: func(ctx context.Context, stream, group, start string) *goredis.StatusCmd {
-			cmd := goredis.NewStatusCmd(ctx)
-			cmd.SetErr(nil)
-			return cmd
-		},
-	}
-
-	client := &StreamClient{
-		rdb: rdb,
-		cfg: Config{
-			Stream: "stream",
-			Group:  "group",
-		},
-	}
+// TestEnsureGroup_Idempotent verifies the group is created, and that
+// creating it again (BUSYGROUP) is not an error.
+func TestEnsureGroup_Idempotent(t *testing.T) {
+	client, _, rdb := newTestClient(t) // already calls EnsureGroup once
 
 	if err := client.EnsureGroup(context.Background()); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-}
-
-// TestEnsureGroup_BusyGroup verifies that BUSYGROUP errors are ignored.
-func TestEnsureGroup_BusyGroup(t *testing.T) {
-	rdb := &testhelper.FakeRedisClient{
-		XGroupCreateMkStreamFunc: func(ctx context.Context, stream, group, start string) *goredis.StatusCmd {
-			cmd := goredis.NewStatusCmd(ctx)
-			cmd.SetErr(errors.New("BUSYGROUP Consumer Group name already exists"))
-			return cmd
-		},
+		t.Fatalf("second EnsureGroup() error: %v", err)
 	}
 
-	client := &StreamClient{
-		rdb: rdb,
-		cfg: Config{
-			Stream: "stream",
-			Group:  "group",
-		},
-	}
-
-	if err := client.EnsureGroup(context.Background()); err != nil {
-		t.Fatalf("expected no error, got %v", err)
+	groups, err := rdb.XInfoGroups(context.Background(), "events").Result()
+	if err != nil || len(groups) != 1 || groups[0].Name != "group" {
+		t.Errorf("groups = %v (err %v); want one group named group", groups, err)
 	}
 }
 
 // TestEnsureGroup_Error verifies that unexpected errors are returned.
 func TestEnsureGroup_Error(t *testing.T) {
-	rdb := &testhelper.FakeRedisClient{
-		XGroupCreateMkStreamFunc: func(ctx context.Context, stream, group, start string) *goredis.StatusCmd {
-			cmd := goredis.NewStatusCmd(ctx)
-			cmd.SetErr(errors.New("boom"))
-			return cmd
-		},
-	}
+	mr := miniredis.RunT(t)
+	rdb := goredis.NewClient(&goredis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+	mr.Close()
 
-	client := &StreamClient{
-		rdb: rdb,
-		cfg: Config{
-			Stream: "stream",
-			Group:  "group",
-		},
-	}
-
+	client := NewStreamClient(rdb, DefaultConfig("events", "group", "consumer-1"))
 	if err := client.EnsureGroup(context.Background()); err == nil {
-		t.Fatal("expected error")
+		t.Fatal("expected an error when Redis is unreachable")
 	}
 }
 

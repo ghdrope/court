@@ -18,80 +18,77 @@ package officer
 
 import (
 	"context"
-	"fmt"
+	"time"
 
 	"github.com/ghdrope/court/internal/incident"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
 )
 
-// RecoveryHint signals that a Pod was recreated (UID changed).
+// RunSuitReconciliation checks the open suits against the cluster right
+// away (which also covers the suits whose pod changed while Officer was
+// down) and then every SuitResyncInterval, until ctx is cancelled.
 //
-// This allows the controller to maintain continuity across Pod recreation
-// without prematurely closing the associated suit.
-type RecoveryHint struct {
-	IncidentID string
-	Namespace  string
-	PodName    string
+// It is meant to be added to the controller manager as a Runnable.
+func (r *PodReconciler) RunSuitReconciliation(ctx context.Context) error {
+	interval := r.SuitResyncInterval
+	if interval <= 0 {
+		interval = DefaultSuitResyncInterval
+	}
 
-	PreviousUID string
-	CurrentUID  string
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		r.reconcileOpenSuits(ctx)
+
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
+	}
 }
 
-// RecoverOpenIncidents reconciles open suits against the current cluster state.
-//
-// It performs a full scan of open suits and applies the same closure rules
-// used during controller reconciliation.
-//
-// Returns:
-//   - RecoveryHints for UID transitions (pod recreation)
-//   - error if persistence access fails
-func (s *Service) RecoverOpenIncidents(
-	ctx context.Context,
-	cluster string,
-	kube kubernetes.Interface,
-) ([]RecoveryHint, error) {
+// reconcileOpenSuits requests closing the open suits whose pod was deleted,
+// recreated (same name, new pod) or has recovered.
+func (r *PodReconciler) reconcileOpenSuits(ctx context.Context) {
 
-	logger := s.Log.WithValues("phase", "recovery", "cluster", cluster)
+	if r.SuitRepo == nil || r.SuitManager == nil {
+		return
+	}
 
-	logger.Info("starting suit recovery")
+	logger := r.Log.WithName("suit-reconciliation")
 
-	suits, err := s.SuitRepo.ListOpen(ctx)
+	suits, err := r.SuitRepo.ListOpen(ctx)
 	if err != nil {
 		logger.Error(err, "failed to list open suits")
-		return nil, fmt.Errorf("list open suits: %w", err)
+		return
 	}
-
-	logger.Info("open suits loaded", "count", len(suits))
-
-	manager := &SuitLifecycleManager{
-		Log: s.Log.WithName("lifecycle"),
-		RDB: s.RDB,
-	}
-
-	var hints []RecoveryHint
 
 	for _, suit := range suits {
 
 		podName, ns, expectedUID, err := incident.ParseIncidentID(suit.IncidentID)
 		if err != nil {
-			logger.Error(err, "invalid incident id, closing defensively",
+			logger.Error(err, "invalid incident id, closing its suit",
 				"incident_id", suit.IncidentID,
 			)
-
-			manager.emitSuitCloseRequested(ctx, suit.IncidentID, "invalid_incident_id")
+			r.SuitManager.emitSuitCloseRequested(ctx, suit.IncidentID, "invalid_incident_id")
 			continue
 		}
 
-		pod, err := kube.CoreV1().
+		if ns == r.systemNamespace() {
+			continue
+		}
+
+		pod, err := r.KubeClient.CoreV1().
 			Pods(ns).
 			Get(ctx, podName, metav1.GetOptions{})
 
-		// POD DOES NOT EXIST → hard close. Any other error says nothing
-		// about the pod, so the suit stays open.
+		// Pod deleted -> close suit. Any other error (API unavailable,
+		// timeout, ...) says nothing about the pod, so the suit stays open.
 		if apierrors.IsNotFound(err) {
-			manager.emitSuitCloseRequested(ctx, suit.IncidentID, "pod_deleted")
+			r.SuitManager.emitSuitCloseRequested(ctx, suit.IncidentID, "pod_deleted")
 			continue
 		}
 		if err != nil {
@@ -101,7 +98,7 @@ func (s *Service) RecoverOpenIncidents(
 			continue
 		}
 
-		containersMetadata := DetectContainersMetadata(ctx, kube, pod)
+		containersMetadata := DetectContainersMetadata(ctx, r.KubeClient, pod)
 
 		shouldClose, reason := EvaluateSuitClosure(
 			pod,
@@ -109,43 +106,11 @@ func (s *Service) RecoverOpenIncidents(
 			containersMetadata,
 		)
 
-		if shouldClose {
-
-			// UID transition → emit hint instead of closing
-			if reason == "pod_recreated" && expectedUID != "" {
-
-				hints = append(hints, RecoveryHint{
-					IncidentID:  suit.IncidentID,
-					Namespace:   ns,
-					PodName:     podName,
-					PreviousUID: expectedUID,
-					CurrentUID:  string(pod.UID),
-				})
-
-				logger.Info("pod recreation detected (hint emitted, suit kept open)",
-					"incident_id", suit.IncidentID,
-				)
-
-				continue
-			}
-
-			// All other closure cases
-			manager.emitSuitCloseRequested(ctx, suit.IncidentID, reason)
-
-			logger.Info("suit close requested",
-				"incident_id", suit.IncidentID,
-				"reason", reason,
-			)
-
+		if !shouldClose {
+			logger.V(1).Info("suit remains open", "incident_id", suit.IncidentID)
 			continue
 		}
 
-		logger.V(1).Info("suit remains open",
-			"incident_id", suit.IncidentID,
-		)
+		r.SuitManager.emitSuitCloseRequested(ctx, suit.IncidentID, reason)
 	}
-
-	logger.Info("recovery completed")
-
-	return hints, nil
 }

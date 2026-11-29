@@ -30,6 +30,10 @@ import (
 type IncidentCreatedEvent struct {
 	// IncidentID is the unique identifier of the incident.
 	IncidentID string `json:"incident_id"`
+
+	// Reason is "new_incident", or "failed_again" when the pod fails again
+	// after its suit was closed.
+	Reason string `json:"reason"`
 }
 
 // IncidentRepository defines access to incident data.
@@ -80,6 +84,7 @@ func (c *IncidentCreatedConsumer) Start(ctx context.Context, svc *court.Service)
 
 		logger.Info("processing new incident",
 			zap.String("incident_id", evt.IncidentID),
+			zap.String("reason", evt.Reason),
 		)
 
 		incidentReport, err := c.Repo.GetByID(ctx, evt.IncidentID)

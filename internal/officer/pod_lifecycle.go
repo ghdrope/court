@@ -111,11 +111,17 @@ func isPodFailing(pod *v1.Pod, issues []incident.ContainerMetadata) bool {
 	return false
 }
 
+// minHealthyDuration is how long a Running pod must stay Ready before its
+// suit is closed. Without it, a pod that crashes every few minutes would
+// close its issue on every restart and open a new one on the next crash.
+const minHealthyDuration = 2 * time.Minute
+
 // isPodResolved determines whether a Pod no longer requires attention.
 //
 // A Pod is considered resolved when:
 //   - it completed successfully (Succeeded)
-//   - or it is Running and Ready with no detected issues
+//   - or it has been Running and Ready for minHealthyDuration, with no
+//     detected issues
 func isPodResolved(pod *v1.Pod, containersMetadata []incident.ContainerMetadata) bool {
 
 	if pod == nil {
@@ -133,9 +139,20 @@ func isPodResolved(pod *v1.Pod, containersMetadata []incident.ContainerMetadata)
 		return true
 
 	case v1.PodRunning:
-		return isPodHealthy(pod)
+		return isPodHealthy(pod) && readySince(pod) >= minHealthyDuration
 
 	default:
 		return false
 	}
+}
+
+// readySince returns how long the pod has been Ready. A Ready condition
+// without a transition time counts as ready for a long time.
+func readySince(pod *v1.Pod) time.Duration {
+	for _, c := range pod.Status.Conditions {
+		if c.Type == v1.PodReady && c.Status == v1.ConditionTrue {
+			return time.Since(c.LastTransitionTime.Time)
+		}
+	}
+	return 0
 }

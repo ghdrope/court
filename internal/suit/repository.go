@@ -191,6 +191,24 @@ func (r *Repository) ListOpen(ctx context.Context) ([]Suit, error) {
 	return result, nil
 }
 
+// Reopen marks a closed Suit as open again and forgets its VCS issue, so a
+// new issue is created for the new failure. The old issue stays closed.
+func (r *Repository) Reopen(ctx context.Context, id string) error {
+	query := `
+	UPDATE suits
+	SET status = $1,
+		closed_at = NULL,
+		vcs_issue_url = ''
+	WHERE id = $2
+	`
+
+	if _, err := r.db.ExecContext(ctx, query, StatusOpen, id); err != nil {
+		return fmt.Errorf("reopen suit: %w", err)
+	}
+
+	return nil
+}
+
 // Close marks a Suit as closed by updating its status and setting closed_at to current time.
 func (r *Repository) Close(ctx context.Context, id string) error {
 	now := time.Now()
