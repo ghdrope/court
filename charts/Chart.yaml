@@ -4,7 +4,7 @@ description: Helm chart for deploying Court
 
 type: application
 
-version: 0.6.0 # Chart version (increment on ANY chart/template change)
+version: 0.7.0 # Chart version (increment on ANY chart/template change)
 # renovate: datasource=github-releases depName=ghdrope/court
 appVersion: "0.2" # Change when new minor of court
 

@@ -24,7 +24,7 @@ spec:
       containers:
         - name: postgres
           # renovate: docker-hub-image
-          image: postgres:18.7
+          image: postgres:19.0
 
           ports:
             - containerPort: {{ .Values.archive.service.port }}
@@ -71,10 +71,22 @@ spec:
               cpu: "500m"
               memory: "512Mi"
 
+          # Since PostgreSQL 18 the image keeps its data in
+          # /var/lib/postgresql/<major>/docker (PGDATA), so the volume goes on
+          # /var/lib/postgresql. Mounted on .../data, the data would live in
+          # the container and be lost on every restart.
           volumeMounts:
             - name: data
-              mountPath: /var/lib/postgresql/data
+              mountPath: /var/lib/postgresql
 
+      {{- if not .Values.archive.persistence.enabled }}
+      # Testing only: the data is lost when the pod is deleted
+      volumes:
+        - name: data
+          emptyDir: {}
+      {{- end }}
+
+  {{- if .Values.archive.persistence.enabled }}
   volumeClaimTemplates:
     - metadata:
         name: data
@@ -91,3 +103,4 @@ spec:
             storage: {{ .Values.archive.persistence.size }}
 
             
+  {{- end }}

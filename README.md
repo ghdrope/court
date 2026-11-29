@@ -104,9 +104,9 @@ The main values of the chart:
 | `archive.persistence.size` | `10Gi` | Size of the PostgreSQL volume |
 | `networkPolicy.enabled` | `true` | Only Officer and Court can reach PostgreSQL and Redis (needs a CNI that enforces NetworkPolicies) |
 
-### Upgrading to chart 0.6.0
+### Upgrading to chart 0.7.0
 
-Charts up to 0.5.0 mounted the PostgreSQL volume on a path the image no longer uses, so the data lived in the container and was lost on every restart of the archive pod. 0.6.0 fixes the mount and moves to PostgreSQL 19. Since the old volumes hold no data, there is nothing to migrate: `helm upgrade` is enough.
+Charts up to 0.6.0 mounted the PostgreSQL volume on a path the image no longer uses, so the data lived in the container and was lost on every restart of the archive pod. 0.7.0 fixes the mount and moves to PostgreSQL 19 and Redis 8.12. Since the old volumes hold no data, there is nothing to migrate: `helm upgrade` is enough.
 
 ## Reliability
 

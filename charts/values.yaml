@@ -48,3 +48,11 @@ court:
     existingSecret: vcs-tokens
     existingSecretKey: GITHUB_TOKEN
 
+
+# ------------------------------------------------------------
+# NETWORK POLICIES
+# ------------------------------------------------------------
+# Only Officer and Court can reach Archive (PostgreSQL) and Docket (Redis).
+# Needs a CNI that enforces NetworkPolicies (Calico, Cilium...).
+networkPolicy:
+  enabled: true
