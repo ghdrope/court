@@ -18,6 +18,7 @@ package court
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -26,6 +27,7 @@ import (
 	"github.com/ghdrope/court/internal/incident"
 	"github.com/ghdrope/court/internal/issue"
 	"github.com/ghdrope/court/internal/suit"
+	"github.com/ghdrope/court/pkg/vcs"
 	"go.uber.org/zap"
 )
 
@@ -64,6 +66,7 @@ func (s *Service) CreateIssue(
 
 	if err != nil {
 		log.Error("failed to create VCS issue",
+			zap.Bool("temporary", errors.Is(err, vcs.ErrTemporary)),
 			zap.Error(err),
 		)
 		return err
@@ -124,7 +127,10 @@ func (s *Service) CloseIssue(
 
 	_, err := s.VCS.CloseIssue(ctx, suitEntity.VCSIssueURL)
 	if err != nil {
-		log.Error("failed to close VCS issue", zap.Error(err))
+		log.Error("failed to close VCS issue",
+			zap.Bool("temporary", errors.Is(err, vcs.ErrTemporary)),
+			zap.Error(err),
+		)
 		return err
 	}
 
