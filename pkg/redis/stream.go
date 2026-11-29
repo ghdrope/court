@@ -22,32 +22,30 @@ import (
 	"strings"
 
 	goredis "github.com/redis/go-redis/v9"
+	"go.uber.org/zap"
 )
-
-// redisClient defines the minimal Redis operations required by StreamClient.
-//
-// It allows decoupling from the concrete *goredis.Client type,
-// enabling easier testing via mocks or fakes.
-type redisClient interface {
-	XGroupCreateMkStream(ctx context.Context, stream, group, start string) *goredis.StatusCmd
-	XReadGroup(ctx context.Context, args *goredis.XReadGroupArgs) *goredis.XStreamSliceCmd
-	XAck(ctx context.Context, stream, group string, ids ...string) *goredis.IntCmd
-}
 
 // StreamClient provides access to Redis Streams operations.
 //
 // It is responsible for stream-level operations such as
 // consumer group creation and message consumption.
 type StreamClient struct {
-	rdb redisClient
+	rdb *goredis.Client
 	cfg Config
+	log *zap.Logger
 }
 
 // NewStreamClient creates a new StreamClient instance.
 func NewStreamClient(rdb *goredis.Client, cfg Config) *StreamClient {
+	log := cfg.Logger
+	if log == nil {
+		log = zap.NewNop()
+	}
+
 	return &StreamClient{
 		rdb: rdb,
 		cfg: cfg,
+		log: log.With(zap.String("stream", cfg.Stream), zap.String("group", cfg.Group)),
 	}
 }
 

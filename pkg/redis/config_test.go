@@ -44,4 +44,12 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.BlockTime != 5*time.Second {
 		t.Errorf("unexpected BlockTime: got %v", cfg.BlockTime)
 	}
+
+	if cfg.RetryAfter != time.Minute || cfg.MaxDeliveries != 5 {
+		t.Errorf("unexpected retry settings: RetryAfter %v, MaxDeliveries %d", cfg.RetryAfter, cfg.MaxDeliveries)
+	}
+
+	if cfg.DeadLetterStream != "stream.dead" {
+		t.Errorf("unexpected DeadLetterStream: got %q", cfg.DeadLetterStream)
+	}
 }

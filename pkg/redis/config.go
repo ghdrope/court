@@ -16,7 +16,11 @@ limitations under the License.
 
 package redis
 
-import "time"
+import (
+	"time"
+
+	"go.uber.org/zap"
+)
 
 // Config defines the configuration for a Redis Stream consumer group.
 //
@@ -36,6 +40,23 @@ type Config struct {
 
 	// BlockTime defines how long the consumer waits for new messages.
 	BlockTime time.Duration
+
+	// RetryAfter is how long a message stays unacknowledged (its handler
+	// failed, or its consumer died) before it is delivered again, to this
+	// or to any other consumer of the group.
+	RetryAfter time.Duration
+
+	// MaxDeliveries is how many times a message is delivered before it is
+	// moved to DeadLetterStream, so a message that always fails doesn't
+	// block the stream forever.
+	MaxDeliveries int64
+
+	// DeadLetterStream receives the messages that failed MaxDeliveries times,
+	// or that have no payload, with their original ID and stream.
+	DeadLetterStream string
+
+	// Logger reports retries and dead-lettered messages. Nil disables it.
+	Logger *zap.Logger
 }
 
 // DefaultConfig returns a Config with safe default values.
@@ -43,10 +64,13 @@ type Config struct {
 // It should be used as a base configuration that can be customized.
 func DefaultConfig(stream, group, consumer string) Config {
 	return Config{
-		Stream:    stream,
-		Group:     group,
-		Consumer:  consumer,
-		BatchSize: 10,
-		BlockTime: 5 * time.Second,
+		Stream:           stream,
+		Group:            group,
+		Consumer:         consumer,
+		BatchSize:        10,
+		BlockTime:        5 * time.Second,
+		RetryAfter:       time.Minute,
+		MaxDeliveries:    5,
+		DeadLetterStream: stream + ".dead",
 	}
 }
