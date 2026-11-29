@@ -27,7 +27,8 @@ import (
 // CreateTrial orchestrates the full incident lifecycle.
 //
 // Flow:
-//  1. Ensure Suit exists for the incident
+//  1. Ensure Suit exists for the incident (reopening it if the pod failed
+//     again after it was closed)
 //  2. Create VCS Issue describing the incident (unless it already has one)
 //  3. Attach Issue metadata to the Suit
 //  4. Persist updated Suit state
@@ -46,6 +47,22 @@ func (s *Service) CreateTrial(
 	suitEntity, err := s.CreateSuit(ctx, inc)
 	if err != nil {
 		return err
+	}
+
+	// The pod recovered, its issue was closed, and it is failing again:
+	// reopen the suit and describe the new failure in a new issue.
+	if suitEntity.Status == suit.StatusClosed {
+		if err := s.Repo.Reopen(ctx, suitEntity.ID); err != nil {
+			return err
+		}
+		suitEntity.Status = suit.StatusOpen
+		suitEntity.ClosedAt = nil
+		suitEntity.VCSIssueURL = ""
+
+		s.Log.Info("suit reopened, the pod is failing again",
+			zap.String("incident_id", inc.ID),
+			zap.String("suit_id", suitEntity.ID),
+		)
 	}
 
 	if suitEntity.VCSIssueURL != "" {

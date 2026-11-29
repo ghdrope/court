@@ -16,7 +16,17 @@ limitations under the License.
 
 package vcs
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
+
+// ErrTemporary marks a provider error that may succeed if retried later
+// (rate limit, provider outage, network). Providers wrap it in their
+// errors, so callers can check it without knowing the provider:
+//
+//	if errors.Is(err, vcs.ErrTemporary) { ... }
+var ErrTemporary = errors.New("vcs: temporary failure")
 
 // Error represents a generic error returned by a VCS provider.
 type Error struct {

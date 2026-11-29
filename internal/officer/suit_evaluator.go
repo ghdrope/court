@@ -23,14 +23,9 @@ import (
 
 // EvaluateSuitClosure determines whether a suit should be closed.
 //
-// It is a pure function with no side effects and is used by both:
-//
-//   - recovery reconciliation process
-//   - controller reconciliation loop
-//
-// expectedUID semantics:
-//   - recovery: UID stored in the incident state
-//   - controller: empty string (not applicable)
+// It is a pure function with no side effects. expectedUID is the UID of the
+// pod the incident was reported for (from the incident ID); an empty string
+// skips the recreation check.
 func EvaluateSuitClosure(
 	pod *v1.Pod,
 	expectedUID string,

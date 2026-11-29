@@ -5,7 +5,7 @@ Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
 You may obtain a copy of the License at
 
-	http://www.apache.org/licenses/LICENSE-2.0
+    http://www.apache.org/licenses/LICENSE-2.0
 
 Unless required by applicable law or agreed to in writing, software
 distributed under the License is distributed on an "AS IS" BASIS,
@@ -47,17 +47,13 @@ type IncidentRepository interface {
 	Insert(ctx context.Context, r *incident.IncidentReport) (bool, error)
 }
 
-// SuitService defines suit lifecycle operations needed by the controller.
-type SuitService interface {
-	ListOpen(ctx context.Context) ([]suit.Suit, error)
-}
-
-// SuitRepository defines persistence operations for suits.
+// SuitRepository defines the suit queries Officer needs.
 type SuitRepository interface {
 	ListOpen(ctx context.Context) ([]suit.Suit, error)
+	GetByIncidentID(ctx context.Context, incidentID string) (*suit.Suit, error)
 }
 
-// Service coordinates incident lifecycle handling and suit recovery.
+// Service stores incidents and publishes their lifecycle events.
 //
 // It acts as the domain entry point between the controller layer
 // and persistence/event infrastructure.

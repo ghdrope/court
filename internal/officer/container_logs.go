@@ -86,9 +86,7 @@ func EnrichContainersMetadataWithLogs(
 //   - applies a size limit (maxLogBytes)
 //   - returns logs as individual lines
 //
-// Special cases:
-//   - system namespace ("court") is blocked
-//   - errors are returned as synthetic log lines
+// Errors are returned as synthetic log lines.
 func fetchContainerLogs(
 	ctx context.Context,
 	client kubernetes.Interface,
@@ -97,10 +95,6 @@ func fetchContainerLogs(
 
 	if client == nil {
 		return []string{"<no client available>"}
-	}
-
-	if namespace == "court" {
-		return []string{"<blocked system namespace>"}
 	}
 
 	// readLogs fetches logs for either current or previous container instance.

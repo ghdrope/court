@@ -23,17 +23,18 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+
+	"github.com/ghdrope/court/pkg/vcs"
 )
 
-// dojSON executes an HTTP request against the GitHub API using JSON encoding.
+// doJSON executes an HTTP request against the GitHub API using JSON encoding.
 //
 // It handles:
-//   - request creation with context
 //   - request creation with context
 //   - JSON marshaling of the request body (if provided)
 //   - standard GitHub headers
 //   - authentication via bearer token (if configured)
-//   - response status validation
+//   - response status validation, as a classified *APIError (see errors.go)
 //   - JSON decoding into the provided output struct (if not nil)
 func (c *Client) doJSON(
 	ctx context.Context,
@@ -72,7 +73,10 @@ func (c *Client) doJSON(
 	// Execute request
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("github: request failed: %w", err)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("%w: %w: %w", ErrNetwork, vcs.ErrTemporary, err)
 	}
 	defer func() {
 		_ = resp.Body.Close()
@@ -80,12 +84,8 @@ func (c *Client) doJSON(
 
 	// Validate response status
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		b, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf(
-			"github: API error: status=%d body=%s",
-			resp.StatusCode,
-			string(b),
-		)
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+		return newAPIError(resp, b)
 	}
 
 	// Decode response if needed

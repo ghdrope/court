@@ -17,58 +17,19 @@ limitations under the License.
 package officer
 
 import (
-	"context"
-
-	"github.com/go-logr/logr"
 	v1 "k8s.io/api/core/v1"
 )
 
-// ImageMetadataProvider resolves metadata from OCI images.
-type ImageMetadataProvider interface {
-	// GetImageLabels returns OCI image labels for the given image reference.
-	GetImageLabels(ctx context.Context, image string) (map[string]string, error)
-}
+// RepositoryAnnotation is the pod annotation that names the repository
+// where Court opens the issue for the pod's failures.
+const RepositoryAnnotation = "court.dev/repository"
 
-// resolveRepositoryURL extracts a source repository URL associated with a Pod.
-//
-// Resolution order:
-//  1. Pod annotation: court.dev/repository
-//  2. OCI image label: org.opencontainers.image.source
-//
-// Returns an empty string if no repository information can be resolved.
-func resolveRepositoryURL(ctx context.Context, log logr.Logger, pod *v1.Pod, imgProvider ImageMetadataProvider) string {
-
+// resolveRepositoryURL returns the repository of a pod, from its
+// RepositoryAnnotation, or an empty string when it has none.
+func resolveRepositoryURL(pod *v1.Pod) string {
 	if pod == nil {
 		return ""
 	}
 
-	// Eexplicit annotation (fast path)
-	if repo, ok := pod.Annotations["court.dev/repository"]; ok && repo != "" {
-		return repo
-	}
-
-	log.V(1).Info("repository not found in annotations, falling back to image metadata")
-
-	if imgProvider == nil {
-		log.V(1).Info("image metadata provider is not configured")
-		return ""
-	}
-
-	// 2. OCI image metadata
-	for _, c := range pod.Spec.Containers {
-
-		labels, err := imgProvider.GetImageLabels(ctx, c.Image)
-		if err != nil {
-			log.Error(err, "failed to inspect image metadata", "image", c.Image)
-			continue
-		}
-
-		if repo, ok := labels["org.opencontainers.image.source"]; ok && repo != "" {
-			return repo
-		}
-	}
-
-	log.V(1).Info("repository could not be resolved from annotations or image metadata")
-
-	return ""
+	return pod.Annotations[RepositoryAnnotation]
 }
