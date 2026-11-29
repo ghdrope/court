@@ -30,7 +30,7 @@ import (
 // It only executes side-effects based on decisions made elsewhere.
 type SuitLifecycleManager struct {
 	Log logr.Logger
-	RDB *goredis.Client
+	RDB EventPublisher
 }
 
 // emitSuitCloseRequested publishes a request to close a suit.
@@ -60,7 +60,8 @@ func (m *SuitLifecycleManager) emitSuitCloseRequested(
 	}).Err()
 
 	if err != nil {
-		m.Log.Error(err, "failed to publish suit close event")
+		m.Log.Error(err, "failed to publish suit close event", "incident_id", incidentID)
+		return
 	}
 
 	m.Log.Info("suit close requested",

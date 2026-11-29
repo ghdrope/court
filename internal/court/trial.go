@@ -28,9 +28,12 @@ import (
 //
 // Flow:
 //  1. Ensure Suit exists for the incident
-//  2. Create VCS Issue describing the incident
+//  2. Create VCS Issue describing the incident (unless it already has one)
 //  3. Attach Issue metadata to the Suit
 //  4. Persist updated Suit state
+//
+// It is safe to run twice for the same incident (e.g. an event delivered
+// again): the existing issue is kept instead of opening a duplicate.
 func (s *Service) CreateTrial(
 	ctx context.Context,
 	inc *incident.IncidentReport,
@@ -43,6 +46,14 @@ func (s *Service) CreateTrial(
 	suitEntity, err := s.CreateSuit(ctx, inc)
 	if err != nil {
 		return err
+	}
+
+	if suitEntity.VCSIssueURL != "" {
+		s.Log.Info("suit already has an issue",
+			zap.String("incident_id", inc.ID),
+			zap.String("issue_url", suitEntity.VCSIssueURL),
+		)
+		return nil
 	}
 
 	if err := s.CreateIssue(ctx, inc, suitEntity); err != nil {
@@ -87,8 +98,13 @@ func (s *Service) CloseTrial(
 
 	logger.Info("closing trial")
 
-	// Close issue
-	if err := s.CloseIssue(ctx, suitEntity); err != nil {
+	// Close issue. A suit without an issue (e.g. creating it failed) is
+	// still closed, otherwise it would stay open forever.
+	if suitEntity.VCSIssueURL == "" {
+		logger.Warn("suit has no VCS issue, closing the suit only",
+			zap.String("suit_id", suitEntity.ID),
+		)
+	} else if err := s.CloseIssue(ctx, suitEntity); err != nil {
 		logger.Error("failed to close VCS issue",
 			zap.String("suit_id", suitEntity.ID),
 			zap.Error(err),

@@ -4,7 +4,6 @@ metadata:
   name: officer
   namespace: {{ .Release.Namespace }}
   labels:
-    app.kubernetes.io/name: court
     app.kubernetes.io/component: officer
     {{- include "court.labels" . | nindent 4 }}
 
@@ -37,14 +36,15 @@ spec:
             # ---------------------------
             # Archive (PostgreSQL) connection
             # ---------------------------
-            - name: DATABASE_URL
-              value: {{ include "court.database.url" . | quote }}
-            
             - name: POSTGRES_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: {{ default "archive-secret" .Values.archive.auth.existingSecret }}
                   key: POSTGRES_PASSWORD
+
+            # Uses $(POSTGRES_PASSWORD) above, so the password is only in the Secret
+            - name: DATABASE_URL
+              value: {{ include "court.database.url" . | quote }}
 
             # ---------------------------
             # Docket (Redis)
