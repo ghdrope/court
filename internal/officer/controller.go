@@ -5,7 +5,7 @@ Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
 You may obtain a copy of the License at
 
-	http://www.apache.org/licenses/LICENSE-2.0
+    http://www.apache.org/licenses/LICENSE-2.0
 
 Unless required by applicable law or agreed to in writing, software
 distributed under the License is distributed on an "AS IS" BASIS,
@@ -18,20 +18,31 @@ package officer
 
 import (
 	"context"
+	"time"
 
 	"github.com/ghdrope/court/internal/incident"
 	"github.com/go-logr/logr"
 
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// PodReconciler reconciles Pod state into incidents and suit lifecycle events.
+// DefaultSystemNamespace is the namespace Court runs in when
+// PodReconciler.SystemNamespace is not set. Its pods are never reported.
+const DefaultSystemNamespace = "court"
+
+// DefaultSuitResyncInterval is how often open suits are checked against the
+// cluster when PodReconciler.SuitResyncInterval is not set.
+const DefaultSuitResyncInterval = 30 * time.Second
+
+// PodReconciler watches pods and reports their failures as incidents.
+//
+// Closing suits is done separately, by RunSuitReconciliation, so the work of
+// a pod event doesn't grow with the number of open suits.
 type PodReconciler struct {
 	client.Client
 
@@ -43,19 +54,25 @@ type PodReconciler struct {
 
 	SuitManager *SuitLifecycleManager
 
+	// Cluster is the name shown in the issues.
 	Cluster string
 
-	ImageMetadataProvider ImageMetadataProvider
+	// SystemNamespace is where Court itself runs; its pods are ignored.
+	SystemNamespace string
 
-	RecoveryHints []RecoveryHint
+	// SuitResyncInterval is how often RunSuitReconciliation runs.
+	SuitResyncInterval time.Duration
 }
 
-// Reconcile processes Pod events and maintains incident/suit state.
-//
-// It performs:
-//   - recovery hint consumption
-//   - incident detection and reporting
-//   - suit lifecycle reconciliation
+// systemNamespace returns SystemNamespace, or DefaultSystemNamespace.
+func (r *PodReconciler) systemNamespace() string {
+	if r.SystemNamespace == "" {
+		return DefaultSystemNamespace
+	}
+	return r.SystemNamespace
+}
+
+// Reconcile turns a failing pod into an incident.
 func (r *PodReconciler) Reconcile(
 	ctx context.Context,
 	req ctrl.Request,
@@ -64,27 +81,16 @@ func (r *PodReconciler) Reconcile(
 	logger := r.Log.WithValues("ns", req.Namespace, "name", req.Name)
 
 	// Ignore system namespace
-	if req.Namespace == "court" {
+	if req.Namespace == r.systemNamespace() {
 		return ctrl.Result{}, nil
 	}
 
-	// Consume recovery hints (one-shot)
-	r.processRecoveryHints()
-
 	var pod v1.Pod
-	err := r.Get(ctx, req.NamespacedName, &pod)
-
-	// Pod no longer exists -> treat as deletion event
-	if err != nil {
+	if err := r.Get(ctx, req.NamespacedName, &pod); err != nil {
+		// A deleted pod's suit is closed by RunSuitReconciliation
 		if errors.IsNotFound(err) {
-			logger.Info("pod not found (treated as deletion)")
-
-			// Trigger lifecycle reconciliation to close suits if needed
-			r.reconcileOpenSuits(ctx)
-
 			return ctrl.Result{}, nil
 		}
-
 		return ctrl.Result{}, err
 	}
 
@@ -96,12 +102,15 @@ func (r *PodReconciler) Reconcile(
 	// Fast detection (no log inspection)
 	containersMetadata := DetectContainersMetadata(ctx, r.KubeClient, &pod)
 
-	shouldHandle := len(containersMetadata) > 0 ||
-		isPodFailing(&pod, containersMetadata)
+	if len(containersMetadata) == 0 && !isPodFailing(&pod, containersMetadata) {
+		return ctrl.Result{}, nil
+	}
 
-	// No incident -> still reconcile suits
-	if !shouldHandle {
-		r.reconcileOpenSuits(ctx)
+	repoURL := resolveRepositoryURL(&pod)
+	if repoURL == "" {
+		logger.V(1).Info("failing pod has no repository annotation, ignoring it",
+			"annotation", RepositoryAnnotation,
+		)
 		return ctrl.Result{}, nil
 	}
 
@@ -116,25 +125,9 @@ func (r *PodReconciler) Reconcile(
 		}
 	}
 
-	repoURL := resolveRepositoryURL(ctx, logger, &pod, r.ImageMetadataProvider)
-	if repoURL == "" {
-		return ctrl.Result{}, nil
-	}
-
 	events, err := r.fetchPodEvents(ctx, pod.Namespace, &pod)
 	if err != nil {
 		return ctrl.Result{}, err
-	}
-
-	// Defensive fallback (log enrichment path)
-	if len(containersMetadata) == 0 {
-		containersMetadata = []incident.ContainerMetadata{
-			{
-				Container: firstContainer(&pod),
-				ImageName: firstImage(&pod),
-				Reason:    "log_enrichment_fallback",
-			},
-		}
 	}
 
 	containersMetadata = EnrichContainersMetadataWithLogs(
@@ -176,108 +169,4 @@ func firstImage(pod *v1.Pod) string {
 		return "unknown"
 	}
 	return pod.Spec.Containers[0].Image
-}
-
-// processRecoveryHints consumes recovery hints once per reconciliation cycle.
-func (r *PodReconciler) processRecoveryHints() {
-
-	logger := r.Log.WithName("recovery-hints")
-
-	if len(r.RecoveryHints) == 0 {
-		return
-	}
-
-	hints := r.RecoveryHints
-	r.RecoveryHints = nil
-
-	for _, h := range hints {
-		logger.Info("consuming recovery hint",
-			"incident_id", h.IncidentID,
-			"current_uid", h.CurrentUID,
-		)
-	}
-}
-
-// reconcileOpenSuits evaluates all open suits against current cluster state.
-//
-// It acts as a continuous truth reconciliation loop ensuring that
-// suits are closed when their conditions are no longer valid.
-func (r *PodReconciler) reconcileOpenSuits(ctx context.Context) {
-
-	if r.SuitRepo == nil || r.SuitManager == nil {
-		return
-	}
-
-	logger := r.Log.WithName("suit-reconciliation")
-
-	suits, err := r.SuitRepo.ListOpen(ctx)
-	if err != nil {
-		logger.Error(err, "failed to list open suits")
-		return
-	}
-
-	for _, suit := range suits {
-
-		podName, ns, expectedUID, err := incident.ParseIncidentID(suit.IncidentID)
-		if err != nil {
-			logger.Error(err, "invalid incident id",
-				"incident_id", suit.IncidentID,
-			)
-			continue
-		}
-
-		// Ignore system namespace
-		if ns == "court" {
-			continue
-		}
-
-		pod, err := r.KubeClient.CoreV1().
-			Pods(ns).
-			Get(ctx, podName, metav1.GetOptions{})
-
-		// Pod deleted -> close suit. Any other error (API unavailable,
-		// timeout, ...) says nothing about the pod, so the suit stays open.
-		if errors.IsNotFound(err) {
-			r.SuitManager.emitSuitCloseRequested(
-				ctx,
-				suit.IncidentID,
-				"pod_deleted",
-			)
-			continue
-		}
-		if err != nil {
-			logger.Error(err, "failed to get pod, keeping suit open",
-				"incident_id", suit.IncidentID,
-			)
-			continue
-		}
-
-		containersMetadata := DetectContainersMetadata(ctx, r.KubeClient, pod)
-
-		shouldClose, reason := EvaluateSuitClosure(
-			pod,
-			expectedUID,
-			containersMetadata,
-		)
-
-		if shouldClose {
-
-			r.SuitManager.emitSuitCloseRequested(
-				ctx,
-				suit.IncidentID,
-				reason,
-			)
-
-			logger.Info("suit close requested",
-				"incident_id", suit.IncidentID,
-				"reason", reason,
-			)
-
-			continue
-		}
-
-		logger.V(1).Info("suit remains open",
-			"incident_id", suit.IncidentID,
-		)
-	}
 }

@@ -22,6 +22,7 @@ import (
 	"os"
 
 	"github.com/ghdrope/court/internal/court"
+	"github.com/ghdrope/court/internal/health"
 	"github.com/ghdrope/court/internal/incident"
 	"github.com/ghdrope/court/internal/suit"
 
@@ -70,6 +71,7 @@ func runCourt(cmdCtx context.Context) error {
 	if err != nil {
 		return err
 	}
+	healthAddr := env.Get("HEALTH_ADDR", ":8081")
 
 	logger.Info("configuration loaded")
 
@@ -92,15 +94,20 @@ func runCourt(cmdCtx context.Context) error {
 		return fmt.Errorf("database not ready: %w", err)
 	}
 
-	// Initialize persistence schemas
+	// Initialize persistence schemas. Officer does the same at startup, so
+	// the lock makes sure only one of them creates the tables at a time.
 	suitRepo := suit.NewRepository(db.DB)
-	if err := suitRepo.InitSchema(cmdCtx); err != nil {
-		return fmt.Errorf("init suit schema: %w", err)
-	}
-
 	incidentRepo := incident.NewRepository(db.DB)
-	if err := incidentRepo.InitSchema(cmdCtx); err != nil {
-		return fmt.Errorf("init incident schema: %w", err)
+	if err := db.WithLock(cmdCtx, postgres.SchemaLockKey, func(ctx context.Context) error {
+		if err := suitRepo.InitSchema(ctx); err != nil {
+			return fmt.Errorf("init suit schema: %w", err)
+		}
+		if err := incidentRepo.InitSchema(ctx); err != nil {
+			return fmt.Errorf("init incident schema: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
 
 	// ---------------------------
@@ -114,25 +121,15 @@ func runCourt(cmdCtx context.Context) error {
 	hostname, _ := os.Hostname()
 	consumerName := fmt.Sprintf("court-%s", hostname)
 
-	// Event bus: incident creation events
-	incidentStreamClient := redispkg.NewStreamClient(
-		rdb,
-		redispkg.DefaultConfig(
-			docket.IncidentCreatedStream,
-			docket.CourtGroup,
-			consumerName,
-		),
-	)
-
-	// Event bus: suit close requests
-	closeStreamClient := redispkg.NewStreamClient(
-		rdb,
-		redispkg.DefaultConfig(
-			docket.SuitCloseRequestedStream,
-			docket.CourtGroup,
-			consumerName,
-		),
-	)
+	// Event bus: incident creation events and suit close requests. A
+	// message whose handler fails is retried, then dead-lettered.
+	streamConfig := func(stream string) redispkg.Config {
+		cfg := redispkg.DefaultConfig(stream, docket.CourtGroup, consumerName)
+		cfg.Logger = logger
+		return cfg
+	}
+	incidentStreamClient := redispkg.NewStreamClient(rdb, streamConfig(docket.IncidentCreatedStream))
+	closeStreamClient := redispkg.NewStreamClient(rdb, streamConfig(docket.SuitCloseRequestedStream))
 
 	// ---------------------------
 	// VCS EXTERNAL CLIENTS
@@ -177,12 +174,13 @@ func runCourt(cmdCtx context.Context) error {
 	// Consumers run independently and are expected to run indefinitely
 	// until the context is cancelled.
 	//
-	// If one consumer fails, the other is stopped and the error is returned,
-	// so the deferred cleanup (database, log flush) still runs.
+	// If a consumer or the health server fails, the others are stopped and
+	// the error is returned, so the deferred cleanup (database, log flush)
+	// still runs.
 	ctx, cancel := context.WithCancel(cmdCtx)
 	defer cancel()
 
-	errs := make(chan error, 2)
+	errs := make(chan error, 3)
 	run := func(name string, start func(context.Context, *court.Service) error) {
 		if err := start(ctx, svc); err != nil {
 			errs <- fmt.Errorf("%s: %w", name, err)
@@ -193,11 +191,26 @@ func runCourt(cmdCtx context.Context) error {
 	go run("incident consumer", incidentConsumer.Start)
 	go run("close consumer", closeConsumer.Start)
 
-	// Blocks 'til context cancellation or a consumer failure
+	// Liveness and readiness probes (database and Redis reachable)
+	probes := health.Handler(map[string]health.Check{
+		"database": db.PingContext,
+		"redis":    func(ctx context.Context) error { return rdb.Ping(ctx).Err() },
+	})
+	go func() {
+		if err := health.Serve(ctx, healthAddr, probes); err != nil {
+			errs <- err
+			return
+		}
+		errs <- nil
+	}()
+
+	// Blocks 'til context cancellation or a failure of one of the goroutines
 	err = <-errs
 	cancel()
-	if otherErr := <-errs; err == nil {
-		err = otherErr
+	for range 2 {
+		if otherErr := <-errs; err == nil {
+			err = otherErr
+		}
 	}
 
 	// Consumers stop with a context error on shutdown: that's not a failure.

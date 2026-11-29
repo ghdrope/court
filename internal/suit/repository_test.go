@@ -212,6 +212,30 @@ func TestRepository_Close(t *testing.T) {
 	}
 }
 
+// TestRepository_Reopen ensures a suit is marked as open and loses its issue.
+func TestRepository_Reopen(t *testing.T) {
+	t.Parallel()
+
+	db, mock, _ := sqlmock.New()
+	defer func() {
+		_ = db.Close()
+	}()
+
+	mock.ExpectExec("UPDATE suits").
+		WithArgs(StatusOpen, "suit-1").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	repo := NewRepository(db)
+
+	if err := repo.Reopen(context.Background(), "suit-1"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unmet expectations: %v", err)
+	}
+}
+
 // TestUpdateVCSInfo ensures VCS metadata is updated correctly.
 func TestRepository_UpdateVCSInfo(t *testing.T) {
 	t.Parallel()

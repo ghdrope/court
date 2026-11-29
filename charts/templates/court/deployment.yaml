@@ -67,4 +67,26 @@ spec:
             limits:
               cpu: "500m"
               memory: "512Mi"
+
+          # Health probes (see internal/health and the controller manager)
+          ports:
+            - name: health
+              containerPort: 8081
+
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            failureThreshold: 3
+
+          # Not ready while the database or Redis is unreachable
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            failureThreshold: 3
             

@@ -5,7 +5,7 @@ Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
 You may obtain a copy of the License at
 
-	http://www.apache.org/licenses/LICENSE-2.0
+    http://www.apache.org/licenses/LICENSE-2.0
 
 Unless required by applicable law or agreed to in writing, software
 distributed under the License is distributed on an "AS IS" BASIS,
@@ -22,6 +22,7 @@ import (
 	"fmt"
 
 	"github.com/ghdrope/court/internal/incident"
+	"github.com/ghdrope/court/internal/suit"
 	goredis "github.com/redis/go-redis/v9"
 )
 
@@ -29,9 +30,11 @@ import (
 //
 // Behavior:
 //   - Inserts or updates the incident in the repository
-//   - Emits an event only when the incident is newly created
+//   - Emits an event when the incident is new, or when its suit was closed
+//     and the pod fails again (Court then reopens the suit with a new issue)
 //
-// This ensures idempotency and avoids duplicate event emission.
+// Otherwise the incident is only updated, so a failing pod that is
+// reconciled many times doesn't flood the stream.
 func (s *Service) HandleIncident(
 	ctx context.Context,
 	r *incident.IncidentReport,
@@ -47,35 +50,37 @@ func (s *Service) HandleIncident(
 		"namespace", r.Namespace,
 	)
 
-	logger.Info("incident detected")
-
 	created, err := s.IncidentRepo.Insert(ctx, r)
 	if err != nil {
 		logger.Error(err, "failed to store incident")
 		return err
 	}
 
-	if created {
-		logger.Info("incident stored")
-	} else {
-		logger.Info("incident updated")
+	reason := "new_incident"
+	if !created {
+		failedAgain, err := s.suitClosed(ctx, r.ID)
+		if err != nil {
+			logger.Error(err, "failed to load the incident's suit")
+			return err
+		}
+		if !failedAgain {
+			logger.V(1).Info("incident updated")
+			return nil
+		}
+		reason = "failed_again"
 	}
 
-	// Emit event only for new incidents
-	if !created {
-		return nil
-	}
+	logger.Info("incident detected", "reason", reason)
 
 	if s.RDB == nil {
 		logger.Info("redis client is nil, skipping event emission")
 		return nil
 	}
 
-	payload := map[string]any{
+	data, err := json.Marshal(map[string]any{
 		"incident_id": r.ID,
-	}
-
-	data, err := json.Marshal(payload)
+		"reason":      reason,
+	})
 	if err != nil {
 		logger.Error(err, "failed to encode incident event payload")
 		return err
@@ -93,7 +98,22 @@ func (s *Service) HandleIncident(
 		return err
 	}
 
-	logger.Info("incident event published")
+	logger.Info("incident event published", "reason", reason)
 
 	return nil
+}
+
+// suitClosed reports whether the incident has a suit and it is closed,
+// i.e. the pod recovered and is now failing again.
+func (s *Service) suitClosed(ctx context.Context, incidentID string) (bool, error) {
+	if s.SuitRepo == nil {
+		return false, nil
+	}
+
+	existing, err := s.SuitRepo.GetByIncidentID(ctx, incidentID)
+	if err != nil {
+		return false, err
+	}
+
+	return existing != nil && existing.Status == suit.StatusClosed, nil
 }

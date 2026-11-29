@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
 
 	"github.com/ghdrope/court/internal/incident"
 	"github.com/ghdrope/court/internal/officer"
@@ -19,7 +20,9 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
@@ -58,6 +61,9 @@ func runOfficer(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// Namespace Court is installed in (its own pods are never reported)
+	systemNamespace := env.Get("COURT_NAMESPACE", officer.DefaultSystemNamespace)
+	healthAddr := env.Get("HEALTH_ADDR", ":8081")
 
 	logger.Info("configuration loaded",
 		"cluster", clusterName,
@@ -82,15 +88,20 @@ func runOfficer(ctx context.Context) error {
 		return fmt.Errorf("database not ready: %w", err)
 	}
 
-	// Initialize persistence schemas
+	// Initialize persistence schemas. Court does the same at startup, so the
+	// lock makes sure only one of them creates the tables at a time.
 	incidentRepo := incident.NewRepository(db.DB)
-	if err := incidentRepo.InitSchema(ctx); err != nil {
-		return fmt.Errorf("init incident schema: %w", err)
-	}
-
 	suitRepo := suit.NewRepository(db.DB)
-	if err := suitRepo.InitSchema(ctx); err != nil {
-		return fmt.Errorf("init suit schema: %w", err)
+	if err := db.WithLock(ctx, postgres.SchemaLockKey, func(ctx context.Context) error {
+		if err := incidentRepo.InitSchema(ctx); err != nil {
+			return fmt.Errorf("init incident schema: %w", err)
+		}
+		if err := suitRepo.InitSchema(ctx); err != nil {
+			return fmt.Errorf("init suit schema: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
 
 	// ---------------------------
@@ -128,12 +139,28 @@ func runOfficer(ctx context.Context) error {
 
 	// Controller manager is the runtime orchestrator for reconcilers.
 	mgr, err := ctrl.NewManager(config, ctrl.Options{
-		Scheme: scheme,
+		Scheme:                 scheme,
+		HealthProbeBindAddress: healthAddr,
 	})
 	if err != nil {
 		return fmt.Errorf("create controller manager: %w", err)
 	}
 	logger.Info("controller manager initialized")
+
+	// Liveness: the process is up. Readiness: it can reach its dependencies.
+	if err := mgr.AddHealthzCheck("ping", healthz.Ping); err != nil {
+		return fmt.Errorf("add health check: %w", err)
+	}
+	if err := mgr.AddReadyzCheck("database", func(req *http.Request) error {
+		return db.PingContext(req.Context())
+	}); err != nil {
+		return fmt.Errorf("add database readiness check: %w", err)
+	}
+	if err := mgr.AddReadyzCheck("redis", func(req *http.Request) error {
+		return rdb.Ping(req.Context()).Err()
+	}); err != nil {
+		return fmt.Errorf("add redis readiness check: %w", err)
+	}
 
 	kubeClient, err := kubernetes.NewForConfig(config)
 	if err != nil {
@@ -145,13 +172,14 @@ func runOfficer(ctx context.Context) error {
 	// ---------------------------
 	// PodReconciler translates K8s state into events.
 	reconciler := &officer.PodReconciler{
-		Client:      mgr.GetClient(),
-		KubeClient:  kubeClient,
-		Log:         log.Log.WithName("reconciler"),
-		Service:     svc,
-		SuitRepo:    suitRepo,
-		SuitManager: suitManager,
-		Cluster:     clusterName,
+		Client:          mgr.GetClient(),
+		KubeClient:      kubeClient,
+		Log:             log.Log.WithName("reconciler"),
+		Service:         svc,
+		SuitRepo:        suitRepo,
+		SuitManager:     suitManager,
+		Cluster:         clusterName,
+		SystemNamespace: systemNamespace,
 	}
 
 	if err := ctrl.NewControllerManagedBy(mgr).
@@ -162,23 +190,11 @@ func runOfficer(ctx context.Context) error {
 
 	logger.Info("controller registered")
 
-	// ---------------------------
-	// RECOVERY PHASE
-	// ---------------------------
-	// Before starting reconciliation loop, restore state.
-	// to avoid inconsistency after restarts.
-	logger.Info("starting recovery phase")
-
-	hints, err := svc.RecoverOpenIncidents(ctx, clusterName, kubeClient)
-	if err != nil {
-		return fmt.Errorf("recovery phase failed: %w", err)
+	// Open suits are checked against the cluster at startup (pods may have
+	// changed while Officer was down) and then periodically.
+	if err := mgr.Add(manager.RunnableFunc(reconciler.RunSuitReconciliation)); err != nil {
+		return fmt.Errorf("register suit reconciliation: %w", err)
 	}
-
-	reconciler.RecoveryHints = hints
-
-	logger.Info("recovery phase completed",
-		"hints", len(hints),
-	)
 
 	// ---------------------------
 	// START CONTROLLER LOOP
